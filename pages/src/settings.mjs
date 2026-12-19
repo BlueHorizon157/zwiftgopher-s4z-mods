@@ -241,7 +241,7 @@ function initNextTimeTrials() {
     }
     const entries = () => store.listPlans().map(p => {
         const n = normalisePlan(p.raw, {code: p.code});
-        return {code: p.code, routeId: p.routeId, laps: n?.laps ?? null, lengthM: n?.lengthM ?? null, routeName: p.routeName, event: p.event ?? p.raw?.meta?.event ?? null};
+        return {code: p.code, routeId: p.routeId, laps: n?.laps ?? null, lengthM: n?.lengthM ?? null, approachM: n?.approachM ?? 0, routeName: p.routeName, event: p.event ?? p.raw?.meta?.event ?? null};
     });
     const refresh = async () => {
         let events = [];

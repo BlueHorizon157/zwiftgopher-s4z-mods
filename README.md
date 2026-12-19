@@ -163,7 +163,8 @@ come early or late), **bias** (every target ±1 %), **Reset** (clear this race's
 ## Where you are on the course
 
 In a TT the game's distance starts at the timing line, and the line is not at the start of
-the course's road data: it sits up to about 160 m into it on some routes, and no rule finds it.
+the course's road data: it is a fixed spot for each group of start pens, up to about 160 m into the
+data on some routes and up to about 215 m before it on others (London, New York).
 A plan made after the planner's course update carries the course itself. The mod
 matches your position (your latitude and longitude) against that course: after four
 consistent fixes on the road it knows where the line is and where you are on the plan, to

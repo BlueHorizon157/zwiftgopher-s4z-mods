@@ -250,7 +250,7 @@ export function startWindow({render, onReady = null, onSettings = null, onReset 
     };
     const planEntry = p => {
         const n = normalisePlan(p.raw, {code: p.code});
-        return {code: p.code, routeId: p.routeId, laps: n?.laps ?? p.raw?.route?.laps ?? null, lengthM: n?.lengthM ?? null, routeName: p.routeName, event: p.event ?? p.raw?.meta?.event ?? null};
+        return {code: p.code, routeId: p.routeId, laps: n?.laps ?? p.raw?.route?.laps ?? null, lengthM: n?.lengthM ?? null, approachM: n?.approachM ?? 0, routeName: p.routeName, event: p.event ?? p.raw?.meta?.event ?? null};
     };
     // Plans from here are the rest of one ride: never the plan for an event or the next TT.
     const eventPlans = () => store.listPlans().filter(p => !p.raw?.meta?.from_here).map(planEntry);

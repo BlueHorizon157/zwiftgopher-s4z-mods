@@ -70,7 +70,7 @@ const samePlan = (a, b) => a?.signature === b?.signature && (!a || inputsOf(a) =
 const alignmentWith = (a, keptStepM) => (a.mode === 'course' ? {...a, outOfStepM: keptStepM ?? null} : a);
 // The course tracker of a plan, for a race in an event (course.mjs); none for a free ride or a
 // plan from here, or a plan without a sound course.
-const courseFor = p => p && !p.fromHere && p.course ? createCourseTracker(p.course, {routeMPerGameM: p.routeMPerGameM}) : null;
+const courseFor = p => p && !p.fromHere && p.course ? createCourseTracker(p.course, {routeMPerGameM: p.routeMPerGameM, approachM: p.approachM}) : null;
 
 export function createEngine({plan = null, prefs = {}, controls = {}} = {}) {
     const initial = plan && plan.intervals && plan.signature ? plan : normalisePlan(plan);
@@ -307,9 +307,10 @@ export function createEngine({plan = null, prefs = {}, controls = {}} = {}) {
         const fed = !plan.fromHere && eventNow && !waiting && state.course != null && state.status !== 'finished';
         if (fed) {
             const s = data.state ?? {};
-            advanceCourse(state.course, {lat: Number(s.latlng?.[0]), lng: Number(s.latlng?.[1]), eventM: eventDistanceM(data), lineHintM: lineInPlanM(data, plan), dtS});
+            advanceCourse(state.course, {lat: Number(s.latlng?.[0]), lng: Number(s.latlng?.[1]), eventM: eventDistanceM(data), rideM: rideDistanceM(data), lineHintM: lineInPlanM(data, plan), dtS});
             if (state.course.justLocked) {
-                log(`Course matched: the timing line is ${Math.round(state.course.lineM)} m into the plan`, nowMs);
+                const line = Math.round(state.course.lineM);
+                log(line < 0 ? `Course matched: the timing line is ${-line} m before the plan starts` : `Course matched: the timing line is ${line} m into the plan`, nowMs);
             }
             if (state.course.justUnlocked) {
                 log('Course lost: the plan metre runs on from the last match until the road is found again', nowMs);
@@ -337,7 +338,7 @@ export function createEngine({plan = null, prefs = {}, controls = {}} = {}) {
         const courseTracked = !plan.fromHere && eventNow && courseMetre(state.course) != null;
         const courseJustLocked = fed && state.course.justLocked;
         const lineM = courseTracked && state.course.lineM != null ? state.course.lineM : lineInPlanM(data, plan);
-        const planM = waiting ? null : planMetre(data, {offsetM: state.controls.offsetM, anchorDistanceM: state.anchorDistanceM, plan, courseM: courseTracked ? courseMetre(state.course) : null});
+        const planM = waiting ? null : planMetre(data, {offsetM: state.controls.offsetM, anchorDistanceM: state.anchorDistanceM, plan, courseM: courseTracked ? courseMetre(state.course) : null, aheadM: state.course?.aheadM ?? 0});
         state.planM = planM;
         smoothPower(data, nowMs);
         if (state.status === 'idle' || waiting) {
@@ -752,6 +753,9 @@ export function createEngine({plan = null, prefs = {}, controls = {}} = {}) {
                 routeMatches: routeMatches(data, plan), lengthM: eventLengthM(data), lengthFor: eventLengthFor(data), mismatchM: mismatchM(data, plan),
                 position: data.eventPosition ?? null, participants: data.eventParticipants ?? null,
                 lineM: plan ? (courseNow ? courseNow.lineM : lineInPlanM(data, plan)) : null,
+                // The plan metre the event's metres count from (field-units.mjs): the line, and on from
+                // it by the road the event distance leaves out.
+                zeroM: plan ? eventZeroM(data, plan, courseNow) : null,
             } : null,
             stats: state.tracking.stats,
             log: state.log,
@@ -784,9 +788,35 @@ function finishMetre(data, plan, planM = null, course = null) {
     }
     const ed = eventDistanceM(data);
     if (courseMetre(course) != null && planM != null && ed != null) {
-        return planM + course.k * (eventM - ed);
+        return planM + course.k * (eventM - ed) + stillToStandM(plan, course, ed);
     }
-    return Math.min(plan.lengthM, eventM + lineInPlanM(data, plan));
+    return Math.min(plan.lengthM, eventM + lineInPlanM(data, plan) + (plan.approachM ?? 0));
+}
+
+// The event distance has stood still by this metre of it, where it does (592 m on Spinfinity, 115 m
+// in London): past it with no standstill seen, none is coming.
+const STOOD_BY_M = 1500;
+
+/**
+ * Metres still to be ridden that the event's distance to go does not count: on a plan that starts
+ * with the approach road, until the event distance has stood still for it (course.mjs).
+ */
+function stillToStandM(plan, course, ed) {
+    if (!(plan.approachM > 0) || course.stood || ed > STOOD_BY_M) {
+        return 0;
+    }
+    return Math.max(0, plan.approachM - course.k * course.aheadM);
+}
+
+/**
+ * The plan metre of the event's metre 0, as the event distance reads for all but the first few
+ * hundred metres: the line, and the road it leaves out. Every rider's event distance does the same.
+ */
+function eventZeroM(data, plan, course) {
+    if (plan.approachM > 0) {
+        return (course ? course.lineM : lineInPlanM(data, plan)) + plan.approachM;
+    }
+    return course ? course.lineM + course.k * course.aheadM : lineInPlanM(data, plan);
 }
 
 // Sauce's event length this far from a measured course's finish: another race (more laps, another

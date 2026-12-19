@@ -1,6 +1,6 @@
 // Where the rider is in the plan. In an event the game's
-// eventDistance and clock both sit at zero until the timing line, which is somewhere after
-// the gate and different on every route (50 m in, 150 m in: no rule). So the line's plan
+// eventDistance and clock both sit at zero until the timing line, which is a fixed spot for each
+// group of start pens, after the gate and on some roads before the route data. So the line's plan
 // metre comes from the end: plan length minus the event's distance,
 // when the plan is for this race; else the file's start_line_m. Outside an event, ride
 // distance from the arm. The rider's manual offset is added. The plan is never rescaled to
@@ -94,10 +94,14 @@ export function distanceToGoM(tick) {
     return tick?.remainingMetric === 'distance' ? numberOrNull(tick?.remaining) : null;
 }
 
-/** Plan length minus event length when that is a gate-to-line stretch (0 to LINE_MAX_M); else null. */
+/**
+ * Plan length minus event length when that is a gate-to-line stretch (0 to LINE_MAX_M); else null.
+ * Null too for a plan that starts with the approach road (route.approach_m): it is longer than the
+ * event by that road, and starts at the line.
+ */
 export function lineOffsetM(tick, plan) {
     const eventM = raceLengthM(tick);
-    if (eventM == null || !(plan?.lengthM > 0) || plan.fromHere) {
+    if (eventM == null || !(plan?.lengthM > 0) || plan.fromHere || plan.approachM > 0) {
         return null;
     }
     const diff = plan.lengthM - eventM;
@@ -142,8 +146,10 @@ export function alignmentOf(tick, plan, course = null) {
 /**
  * Plan metre for a tick, or null when nothing places the rider. courseM, when given, is the
  * plan metre the course matched (in an event, not a plan from here); the old rule otherwise.
+ * aheadM: the metres ridden that the event distance left out (course.mjs), for a plan that has
+ * that road in it.
  */
-export function planMetre(tick, {offsetM = 0, anchorDistanceM = null, plan = null, courseM = null} = {}) {
+export function planMetre(tick, {offsetM = 0, anchorDistanceM = null, plan = null, courseM = null, aheadM = 0} = {}) {
     let base = null;
     if (plan?.fromHere) {
         // A plan from here: ride distance from where it was made, in an event or out of one.
@@ -153,7 +159,7 @@ export function planMetre(tick, {offsetM = 0, anchorDistanceM = null, plan = nul
         base = courseM;
     } else if (inEvent(tick)) {
         const d = eventDistanceM(tick);
-        base = d == null ? null : d + lineInPlanM(tick, plan);
+        base = d == null ? null : d + lineInPlanM(tick, plan) + (plan?.approachM > 0 ? aheadM : 0);
     } else if (anchorDistanceM != null) {
         const ride = rideDistanceM(tick);
         base = ride != null ? ride - anchorDistanceM : null;
@@ -163,14 +169,15 @@ export function planMetre(tick, {offsetM = 0, anchorDistanceM = null, plan = nul
 
 /**
  * Event length minus plan length when the plan is not for this race: the event longer by
- * over 1 %, or the plan longer by more than a gate-to-line stretch; else null.
+ * over 1 %, or the plan longer by more than a gate-to-line stretch; else null. The approach road
+ * of a plan that has it (route.approach_m) is no part of the event's length.
  */
 export function mismatchM(tick, plan) {
     const eventM = raceLengthM(tick);
     if (eventM == null || !(plan?.lengthM > 0) || plan.fromHere) {
         return null;
     }
-    const diff = eventM - plan.lengthM;
+    const diff = eventM - (plan.lengthM - (plan.approachM > 0 ? plan.approachM : 0));
     if (diff > MISMATCH_FRACTION * plan.lengthM || diff < -LINE_MAX_M) {
         return diff;
     }

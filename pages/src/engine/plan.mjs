@@ -55,7 +55,10 @@ export function normalisePlan(raw, {code = null, card = null} = {}) {
         // The planner's course on the plan's metres (course.mjs): null when absent or not sound.
         course: decodeCourse(route.course),
         routeMPerGameM: scaleOf(route.route_m_per_game_m),
-        lineSource: route.line_source === 'measured' || route.line_source === 'rule' ? route.line_source : null,
+        lineSource: ['measured', 'pens', 'rule'].includes(route.line_source) ? route.line_source : null,
+        // The road from the timing line to the route data at the start of the plan, which the event's
+        // own length leaves out: the plan is longer than the event by it (course.mjs).
+        approachM: num(route.approach_m) > 0 ? num(route.approach_m) : 0,
         finishM: num(route.finish_m) > 0 ? num(route.finish_m) : null,
         // The finish measured from races, not only the line: the race ends at finishM.
         finishSource: route.finish_source === 'measured' ? 'measured' : null,

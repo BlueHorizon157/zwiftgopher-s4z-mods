@@ -4,11 +4,17 @@
 // k) carries the position between matches. Pure: no DOM, no storage, no timers. The tracker is
 // state the caller steps once per tick; nothing here reads a clock.
 //
-// Why: the game's eventDistance starts at the timing line, which sits 0 to 160 m into the route
-// data (no rule places it: it is measured per route). The plan metre is the
+// Why: the game's eventDistance starts at the timing line, a fixed spot for each group of start
+// pens: from 215 m before the route data (New York) to 160 m into it. The plan metre is the
 // route data's metre, so the line must be found, and the plan's route data can be longer than
 // the game's raced distance by a lead-in and a lap scale. Matching the rider's position against
 // the course finds both at once, on every route measured: the residual is 2.4 to 2.9 m median.
+//
+// A line before the route data (London, New York): eventDistance runs from the line, then stands
+// still until the rider is as far along the route as it says (22 s at 591.6 m on Spinfinity),
+// then is the route's own metre. The rider rides on meanwhile, so the odometer takes those
+// metres from Sauce's ride distance (aheadM). A plan that starts with that road says how long it
+// is (route.approach_m): it is longer than the event by it.
 //
 // Format (zg-course/1, written by the planner into the plan file's route.course):
 //   m    plan metre x 10 (decimetres): first absolute, the rest deltas (>= 0)
@@ -30,8 +36,11 @@ export const LOCK_FIXES = 4;        // consistent fixes to lock
 export const LOCK_SPAN_M = 30;      // ... spread over this much of the odometer (not one spot)
 export const LOCK_TOL_M = 8;        // a fix agrees with a line when its road metre is within this
 export const LOCK_WINDOW_M = 300;   // the fixes kept for locking: this much odometer
-export const LINE_MIN_M = -150;     // a plausible timing line: the route data starts up to this
-export const LINE_MAX_M = 1500;     //   before the line and no more than this after. A smaller window
+export const LINE_MIN_M = -300;     // a plausible timing line: up to this before the plan starts (a plan
+                                    //   without the road before its route data: 215 m in New York; at
+                                    //   -150 that line was refused and the next pass of the same street,
+                                    //   1042 m on, was taken for it), and no more
+export const LINE_MAX_M = 1500;     //   than this into it. A smaller window
                                     //   refuses a plan 429 m out of step with its race (padding the
                                     //   planner draws before the start) and races it on distance
                                     //   alone, every target 425 m late. The planner pads up to 1400 m.
@@ -41,6 +50,10 @@ export const UNLOCK_M = 600;        // this much odometer with no accepted fix: 
                                     //   on the odometer from the last line (no fix needed) until a fix relocks
 export const MAX_SPEED_MS = 40;     // no rider's odometer step can exceed this per second between ticks (plus slack):
 export const STEP_SLACK_M = 5;      //   a bigger step is a bad reading, held back for one tick
+export const STILL_M = 1;            // the event distance moving less than this is standing still ...
+export const HOLD_MIN_M = 15;       // ... once the ride has gone this much further (less is the two out of step)
+export const HOLD_MAX_M = 400;      // no more than this is made up: past it the rider is off the route, not behind it
+export const SEEN_START_M = 100;    // first seen this far into the event or further: a standstill before that was not seen
 export const SCALE_MIN = 0.9;
 export const SCALE_MAX = 1.1;
 const SAME_M = 0.5;                 // two candidates this close in metres are one place (a vertex)
@@ -258,12 +271,21 @@ function projectOnSegment(course, idx, i, px, py) {
  * Fields: locked, m (the plan metre: while locked, or carried after a loss), lineM (the implied
  * timing line, kept through a loss), carried (lost after a lock: m runs on the odometer from
  * lineM), residualM (the last accepted fix against the odometer's metre), offsetM (its distance
- * from the road), sinceFixM (odometer metres since that fix), locks (how many times it has locked).
+ * from the road), sinceFixM (odometer metres since that fix), locks (how many times it has locked),
+ * aheadM (game metres ridden from the line that eventDistance does not count), stood (a standstill
+ * of the event distance is over, or was before this window saw the race).
+ * approachM: the road before the route data at the start of the plan (route.approach_m), or 0.
  */
-export function createCourseTracker(course, {routeMPerGameM = null} = {}) {
+export function createCourseTracker(course, {routeMPerGameM = null, approachM = 0} = {}) {
     return {
         course,
         k: scaleOf(routeMPerGameM) ?? 1,
+        approachM: approachM > 0 ? approachM : 0,
+        aheadM: 0,
+        stood: false,
+        heldM: 0,
+        still: null,
+        firstEd: null,
         locked: false,
         carried: false,
         m: null,
@@ -279,14 +301,15 @@ export function createCourseTracker(course, {routeMPerGameM = null} = {}) {
 }
 
 /**
- * One tick: the rider's lat/lng and the Sauce event distance (metres from the timing line, null
- * or non-finite when there is none). lineHintM is the line the rule or the file gives, used only
+ * One tick: the rider's lat/lng, the Sauce event distance (metres from the timing line, null
+ * or non-finite when there is none) and the ride distance (rideM, which runs on when the event
+ * distance stands still; without it the event distance is the odometer). lineHintM is the line the rule or the file gives, used only
  * to choose between lines that fit equally well. dtS is the seconds since the last tick (the
  * caller's clock; 1 when not known), which bounds how far the odometer can step in one tick.
  * Mutates and returns tr with justLocked / justUnlocked for this tick. Before the first lock,
  * m is null and the caller keeps the old rule; after a loss m is carried (see unlock).
  */
-export function advanceCourse(tr, {lat, lng, eventM, lineHintM = null, dtS = 1}) {
+export function advanceCourse(tr, {lat, lng, eventM, rideM = null, lineHintM = null, dtS = 1}) {
     tr.justLocked = false;
     tr.justUnlocked = false;
     let ed = Number.isFinite(eventM) ? eventM : null;
@@ -295,6 +318,8 @@ export function advanceCourse(tr, {lat, lng, eventM, lineHintM = null, dtS = 1})
     if (ed != null && ed <= 0 && tr.prevEd != null && tr.prevEd > 0) {
         ed = null;
     }
+    // From here on ed is the odometer: the metres from the line, with those of a standstill.
+    ed = odometer(tr, ed, rideM, dtS);
     let dED = 0;
     if (ed != null && tr.prevEd != null && ed > tr.prevEd) {
         const step = ed - tr.prevEd;
@@ -361,6 +386,16 @@ export function advanceCourse(tr, {lat, lng, eventM, lineHintM = null, dtS = 1})
     tr.obs = tr.obs.filter(o => o.ed >= ed - LOCK_WINDOW_M);
     const hit = lockSearch(tr, ed, lineHintM);
     if (hit) {
+        // A window opened mid-race on a plan that starts with the approach road: the event distance
+        // has stood still already, so the line looks that much further in than the plan has it.
+        if (tr.approachM > 0 && !tr.stood && tr.firstEd > SEEN_START_M && hit.line > STILL_M && hit.line <= tr.approachM + GATE_M) {
+            tr.heldM += hit.line / k;
+            tr.aheadM += hit.line / k;
+            tr.prevEd += hit.line / k;
+            ed += hit.line / k;
+            hit.line = 0;
+            tr.stood = true;
+        }
         // A relock never moves the metre back: a line that puts the rider behind the carried
         // metre keeps the carried metre (the odometer is the better guide over a short loss).
         let line = hit.line;
@@ -379,6 +414,45 @@ export function advanceCourse(tr, {lat, lng, eventM, lineHintM = null, dtS = 1})
         tr.obs = [];
     }
     return tr;
+}
+
+/**
+ * The metres ridden from the timing line, in game metres: the event distance and the metres it
+ * stood still for. Standing still is the event distance not moving while the ride distance goes
+ * HOLD_MIN_M on (a reading late by a tick or two catches up with no metres over). Mutates tr.
+ */
+function odometer(tr, ed, rideM, dtS) {
+    if (ed == null || !(ed > 0)) {
+        return ed;
+    }
+    tr.firstEd ??= ed;
+    const at = tr.still;
+    if (!Number.isFinite(rideM)) {
+        tr.still = null;
+        tr.aheadM = tr.heldM;
+        return ed + tr.heldM;
+    }
+    if (!at || ed < at.ed || rideM < at.ride) {
+        tr.still = {ed, ride: rideM, dtS: 0};
+        tr.aheadM = tr.heldM;
+        return ed + tr.heldM;
+    }
+    at.dtS += Number.isFinite(dtS) ? dtS : 1;
+    const ridden = rideM - at.ride;
+    const over = ridden - (ed - at.ed);
+    // Metres no rider could ride in the time are a bad reading; too many of them, another road.
+    const counts = over > HOLD_MIN_M && ridden <= maxStepM(at.dtS) && tr.heldM + over <= HOLD_MAX_M;
+    if (ed - at.ed < STILL_M) {
+        tr.aheadM = tr.heldM + (counts ? over : 0);
+        return ed + tr.aheadM;
+    }
+    if (counts) {
+        tr.heldM += over;
+        tr.stood = true;
+    }
+    tr.still = {ed, ride: rideM, dtS: 0};
+    tr.aheadM = tr.heldM;
+    return ed + tr.heldM;
 }
 
 /**

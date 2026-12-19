@@ -29,13 +29,13 @@ export function contextOf(v, plan = null) {
  * times and the gaps to the finishers are late by the stretch. And when Sauce gives no length at
  * all (a route newer than its build) the plan's end is the only finish there is. The engine's
  * own finish (race.finishM, in plan metres) comes to event metres as the sectors do: less the
- * rider's offset and the timing line, over the plan metres per game metre. Only for the route the
- * plan is for.
+ * rider's offset and the plan metre the event counts from (event.zeroM), over the plan metres per
+ * game metre. Only for the route the plan is for.
  */
 export function finishLineOf(v, plan) {
     const finishM = Number(v?.race?.finishM);
-    const lineM = Number(v?.event?.lineM);
-    if (!plan || plan.fromHere || v?.event?.routeMatches !== true || !Number.isFinite(finishM) || !Number.isFinite(lineM)) {
+    const zeroM = Number(v?.event?.zeroM ?? v?.event?.lineM);
+    if (!plan || plan.fromHere || v?.event?.routeMatches !== true || !Number.isFinite(finishM) || !Number.isFinite(zeroM)) {
         return null;
     }
     const measured = plan.finishSource === 'measured' && Math.abs(finishM - (plan.finishM ?? plan.lengthM)) < 1;
@@ -43,7 +43,7 @@ export function finishLineOf(v, plan) {
         return null;
     }
     const k = plan.routeMPerGameM > 0 ? plan.routeMPerGameM : 1;
-    const m = (finishM - (Number(v.controls?.offsetM) || 0) - lineM) / k;
+    const m = (finishM - (Number(v.controls?.offsetM) || 0) - zeroM) / k;
     return m > 0 ? m : null;
 }
 
@@ -112,9 +112,10 @@ export function topRowsOf(list, {mode, outlook}) {
 
 /**
  * Sector boundaries in event metres: the plan's interval ends, when the plan is for this route.
- * Plan metres become event metres through the timing line: the event counts from the line,
- * which sits v.event.lineM into the plan (the course match once it has locked, else the file's
- * rule), and a game metre is k plan metres (route_m_per_game_m). The rider's manual offset is
+ * Plan metres become event metres through the plan metre the event counts from, v.event.zeroM:
+ * the timing line (the course match once it has locked, else the file's rule), further on by the
+ * road the event distance leaves out where the line is before the route data. A game metre is k
+ * plan metres (route_m_per_game_m). The rider's manual offset is
  * inside the plan metre, so it comes out first. Ends at or before the line are not sectors.
  */
 export function boundariesOf(v, plan) {
@@ -122,7 +123,7 @@ export function boundariesOf(v, plan) {
         return null;
     }
     const offset = Number(v?.controls?.offsetM) || 0;
-    const line = Number.isFinite(v?.event?.lineM) ? v.event.lineM : 0;
+    const line = [v?.event?.zeroM, v?.event?.lineM].find(Number.isFinite) ?? 0;
     const k = plan.routeMPerGameM > 0 ? plan.routeMPerGameM : 1;
     return [0, ...plan.intervals.map(iv => (iv.endM - offset - line) / k).filter(m => m > 0)];
 }

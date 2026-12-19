@@ -71,3 +71,16 @@ test('an event length belongs to the tick\'s category only when Sauce reports it
     assert.equal(eventLengthFor(t(undefined, 7440397)), '7440397', 'a Sauce without the type: the subgroup decides');
     assert.equal(eventLengthFor({state: {eventSubgroupId: 1}, remainingMetric: 'time', remainingType: 'event', remainingEnd: 3600}), null, 'a race by time has no length');
 });
+
+test('a plan with the road before the route data starts at the line, and is longer than its event by that road', () => {
+    const road = {lengthM: 20308, startLineM: 0, approachM: 212.7};
+    assert.equal(lineOffsetM(tick(0, 20102), road), null);
+    assert.equal(lineInPlanM(tick(0, 20102), road), 0);
+    assert.equal(planMetre(tick(300, 20102), {plan: road}), 300);
+    assert.equal(planMetre(tick(5000, 20102), {plan: road, aheadM: 212.7}), 5212.7);
+    assert.equal(planMetre(tick(5000, 20102), {plan: {...road, approachM: 0}, aheadM: 212.7}), 5206, 'a plan without it is in the route\'s own metres');
+    assert.equal(mismatchM(tick(0, 20102), road), null);
+    // One lap of it planned, two raced: still a plan for another distance.
+    assert.ok(mismatchM(tick(0, 39589), road) > 19000);
+    assert.ok(mismatchM(tick(0, 9000), road) < -11000);
+});

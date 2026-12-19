@@ -33,7 +33,18 @@ and how the game's `eventDistance` (zero at the line) maps onto that data.
   A course may mark stretches the planner drew where its route data has no road (`gaps`: the end of
   a lap that does not join up in the data). No fix is taken there, and a locked rider is carried
   through on the odometer with the lock kept, however long the stretch.
-- **A plan out of step with its race.** The road is believed for a timing line up to 1500 m into
+- **A timing line before the route data.** The line is a fixed spot for each group of start pens, and
+  from London's and some of New York's it is 70 to 215 m before the route data begins.
+  `eventDistance` runs from the line, stands still until the rider is as far along the route as it
+  says (22 s at 591.6 m on Spinfinity), then is the route's own metre. When it moves less than 1 m
+  while the ride distance goes 15 m on, the tracker takes the metres from the ride distance (up to
+  400 m; past that the rider is off the route). Plans made from 2026-12-19 on start with that road
+  (`route.approach_m`, `line_source` `pens`): metre 0 is the line, the plan is longer than the event
+  by the road, and the finish and the field's sectors allow for it. An older plan starts that much
+  late, and the HUD says so.
+- **A plan out of step with its race.** The road is believed for a timing line from 300 m before the
+  plan starts (150 m until 2026-12-19: on Spinfinity the line at -210 m was refused and a later pass of
+  the same street, 1042 m on, taken for it) to 1500 m into
   the plan (300 m until 2026-11-12, see the Hilly Route race below). When the line the road gives is
   100 m or more from where the plan has it, the targets still follow the road and the HUD says
   "plan off by 429 m" (the figure first found, kept all race; the tip says which end of the race

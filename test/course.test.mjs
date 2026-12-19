@@ -5,7 +5,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
     decodeCourse, candidatesAt, createCourseTracker, advanceCourse, courseMetre, scaleOf, inGap, isRealRoad,
-    LINE_MAX_M, LOCK_FIXES, maxStepM, MAX_SPEED_MS, STEP_SLACK_M, UNLOCK_M,
+    LINE_MAX_M, LINE_MIN_M, LOCK_FIXES, maxStepM, MAX_SPEED_MS, STEP_SLACK_M, UNLOCK_M, HOLD_MAX_M, HOLD_MIN_M,
 } from '../pages/src/engine/course.mjs';
 
 const R = 6371000;
@@ -463,4 +463,129 @@ test('a drawn gap is not road: no lock on it, and a locked rider is carried thro
     const cold = createCourseTracker(decodeCourse({...raw, gaps: [gap]}), {routeMPerGameM: 1});
     feed(cold, ride(path, {lineM: 1100, toEd: 400, stepEd: 4}));
     assert.equal(cold.locked, false, 'no lock on a drawn stretch');
+});
+
+// A line before the route data: the event distance runs from it, stands still while the rider makes
+// up the road the route leaves out, and is the route's own metre after that (Spinfinity, 2026-12-19).
+
+/** Ticks of a race whose event distance stands still at stillAt for leftOut metres of riding. */
+function standstill({stillAt = 600, leftOut = 213, toRidden = 1500, step = 11, lagTicks = 0}) {
+    const ticks = [];
+    for (let ridden = step; ridden <= toRidden; ridden += step) {
+        const of = r => r <= stillAt ? r : Math.max(stillAt, r - leftOut);
+        ticks.push({ridden, ed: of(Math.max(0.1, ridden - lagTicks * step))});
+    }
+    return ticks;
+}
+const feedRide = (tr, path, ticks, {startM = 0} = {}) => ticks.map(t => {
+    const [x, y] = atM(path, startM + t.ridden);
+    const [lat, lng] = toLatLng(x, y);
+    advanceCourse(tr, {lat, lng, eventM: t.ed, rideM: t.ridden, lineHintM: 0, dtS: 1});
+    return {...t, m: courseMetre(tr), locked: tr.locked};
+});
+
+test('the event distance stands still: the ride distance carries the metre, and the lock and the line hold', () => {
+    const path = straight(3000);
+    const tr = createCourseTracker(decodeCourse(encode(path)), {routeMPerGameM: 1, approachM: 213});
+    const seen = feedRide(tr, path, standstill({})).filter(t => t.m != null);
+    assert.equal(tr.locks, 1);
+    assert.ok(seen.every(t => t.locked && Math.abs(t.m - t.ridden) <= HOLD_MIN_M + 11), `at most ${Math.max(...seen.map(t => Math.abs(t.m - t.ridden))).toFixed(1)} m out`);
+    assert.ok(Math.abs(tr.aheadM - 213) < 12 && tr.stood, `${tr.aheadM} m made up`);
+    assert.ok(Math.abs(tr.lineM) < 12, `line ${tr.lineM}`);
+});
+
+test('... and with no position through it, the metre still runs on (the road is found again in step)', () => {
+    const path = straight(3000);
+    const tr = createCourseTracker(decodeCourse(encode(path)), {routeMPerGameM: 1});
+    for (const t of standstill({})) {
+        const [x, y] = atM(path, t.ridden);
+        const [lat, lng] = t.ridden > 550 && t.ridden < 900 ? [NaN, NaN] : toLatLng(x, y);
+        advanceCourse(tr, {lat, lng, eventM: t.ed, rideM: t.ridden, lineHintM: 0, dtS: 1});
+        if (tr.m != null) {
+            // Standing still shows once the ride is HOLD_MIN_M past it: up to that and a tick behind.
+            assert.ok(Math.abs(tr.m - t.ridden) <= HOLD_MIN_M + 11, `${tr.m} at ${t.ridden}`);
+        }
+    }
+    assert.equal(tr.locks, 1);
+});
+
+test('two distances out of step by a tick or two are not a standstill; nor is a ride distance that is not there', () => {
+    const path = straight(3000);
+    const late = createCourseTracker(decodeCourse(encode(path)), {routeMPerGameM: 1});
+    feedRide(late, path, standstill({stillAt: 1e9, lagTicks: 2}));
+    assert.equal(late.aheadM, 0);
+    // Distances that arrive in bursts, the event's a tick after the ride's.
+    const bursts = createCourseTracker(decodeCourse(encode(path)), {routeMPerGameM: 1});
+    for (let i = 1; i < 120; i++) {
+        const ridden = Math.floor(i / 2) * 22;
+        const ed = Math.floor((i - 1) / 2) * 22;
+        const [lat, lng] = toLatLng(...atM(path, ridden));
+        advanceCourse(bursts, {lat, lng, eventM: ed, rideM: ridden, lineHintM: 0, dtS: 1});
+        assert.ok(bursts.heldM === 0, `${bursts.heldM} m taken as left out at tick ${i}`);
+    }
+    const none = createCourseTracker(decodeCourse(encode(path)), {routeMPerGameM: 1});
+    for (const t of ride(path, {lineM: 10, toEd: 400})) {
+        advanceCourse(none, {lat: t.lat, lng: t.lng, eventM: t.ed, rideM: null, lineHintM: 0});
+    }
+    assert.ok(none.locked && none.aheadM === 0 && Math.abs(none.m - 410) < 3);
+});
+
+test('a ride distance no rider could ride is not made up, and a rider off the route is carried only so far', () => {
+    const path = straight(6000);
+    const tr = createCourseTracker(decodeCourse(encode(path)), {routeMPerGameM: 1});
+    feedRide(tr, path, standstill({stillAt: 1e9, toRidden: 300}));
+    const at = courseMetre(tr);
+    const [lat, lng] = toLatLng(...atM(path, at));
+    advanceCourse(tr, {lat, lng, eventM: 297, rideM: 5000, lineHintM: 0, dtS: 1});
+    advanceCourse(tr, {lat, lng, eventM: 299, rideM: 5002, lineHintM: 0, dtS: 1});
+    assert.ok(tr.aheadM === 0 && Math.abs(courseMetre(tr) - at) < 6, `${tr.aheadM} m made up, metre ${courseMetre(tr)}`);
+    const off = createCourseTracker(decodeCourse(encode(path)), {routeMPerGameM: 1});
+    feedRide(off, path, standstill({stillAt: 1e9, toRidden: 300}));
+    for (let r = 310; r < 2300; r += 10) {
+        advanceCourse(off, {lat: 0, lng: 0, eventM: 297, rideM: r, lineHintM: 0, dtS: 1});
+        assert.ok(off.aheadM <= HOLD_MAX_M);
+    }
+    assert.equal(off.heldM, 0);
+});
+
+test('a line before the plan starts is taken to 215 m and over, and not past the window', () => {
+    const from = beforeM => {
+        const tr = createCourseTracker(decodeCourse(encode(straight(3000))), {routeMPerGameM: 1});
+        for (let ed = 4; ed <= beforeM + 400; ed += 4) {
+            const [lat, lng] = toLatLng(ed - beforeM, 0);
+            advanceCourse(tr, {lat, lng, eventM: ed, rideM: ed, lineHintM: 0, dtS: 1});
+        }
+        return tr;
+    };
+    assert.ok(Math.abs(from(215).lineM + 215) < 3, 'New York, with a plan that leaves the road out');
+    assert.ok(Math.abs(from(-LINE_MIN_M - 10).lineM - LINE_MIN_M - 10) < 3);
+    assert.equal(from(-LINE_MIN_M + 60).locked, false);
+});
+
+test('a plan with the road in it: the street ridden again 1.8 km on is not taken for the start', () => {
+    // Along a street, round a block and along the same street again.
+    const street = [];
+    for (let x = 0; x <= 600; x += 5) street.push([x, 0]);
+    for (let y = 5; y <= 200; y += 5) street.push([600, y]);
+    for (let x = 595; x >= -300; x -= 5) street.push([x, 200]);
+    for (let y = 195; y >= 0; y -= 5) street.push([-300, y]);
+    for (let x = -295; x <= 1500; x += 5) street.push([x, 0]);
+    const path = pathOf(street);
+    const tr = createCourseTracker(decodeCourse(encode(path)), {routeMPerGameM: 1, approachM: 213});
+    const seen = feedRide(tr, path, standstill({stillAt: 400, toRidden: 3500}));
+    assert.equal(tr.locks, 1);
+    assert.ok(seen.filter(t => t.m != null).every(t => Math.abs(t.m - t.ridden) <= 26));
+});
+
+test('a window opened mid-race on a plan with the road: the metres left out before are the road, not a line inside the plan', () => {
+    const path = straight(4000);
+    const late = standstill({toRidden: 2500}).filter(t => t.ridden > 1500);
+    const tr = createCourseTracker(decodeCourse(encode(path)), {routeMPerGameM: 1, approachM: 213});
+    const seen = feedRide(tr, path, late).filter(t => t.m != null);
+    assert.ok(tr.stood && Math.abs(tr.lineM) < 3 && Math.abs(tr.aheadM - 213) < 3, `line ${tr.lineM}, ${tr.aheadM} m left out`);
+    assert.ok(seen.every(t => Math.abs(t.m - t.ridden) < 5));
+    // Without the road in the plan the line is where the fixes put it.
+    const plain = createCourseTracker(decodeCourse(encode(path)), {routeMPerGameM: 1});
+    feedRide(plain, path, late);
+    assert.ok(Math.abs(plain.lineM - 213) < 3);
 });

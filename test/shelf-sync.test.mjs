@@ -234,6 +234,9 @@ test('the plan for the event: by pen, then by event, then by route and course', 
     assert.equal(choosePlanForEvent({plans, event: null}), null);
     assert.equal(courseMatches({lengthM: 16093, laps: 0}, {distanceM: 16093}), true);
     assert.equal(courseMatches({lengthM: 16093}, {distanceM: 40234}), false);
+    // 10 km in London: the plan has 151 m of road before the route data, which the event's 10 km does not count.
+    assert.equal(courseMatches({lengthM: 10151, approachM: 150.6}, {distanceM: 10000}), true);
+    assert.equal(courseMatches({lengthM: 10151}, {distanceM: 10000}), false);
     assert.equal(courseMatches({laps: null}, {laps: 2}), true, 'a plan without laps recorded is not held against the event');
 });
 

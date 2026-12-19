@@ -264,11 +264,14 @@ export function choosePlanForEvent({plans, event, activeCode = null}) {
     return pick && pick.code !== activeCode ? pick.code : null;
 }
 
-/** A plan's course against an event's: within 1 % by length for a distance event, equal laps otherwise. */
+/**
+ * A plan's course against an event's: within 1 % by length for a distance event, equal laps
+ * otherwise. The road before the route data (approachM) is in the plan and not in the event's length.
+ */
 export function courseMatches(plan, event) {
     const distanceM = Number(event.distanceM) || 0;
     if (distanceM > 0) {
-        return Number.isFinite(plan.lengthM) && Math.abs(plan.lengthM - distanceM) <= Math.max(50, distanceM * 0.01);
+        return Number.isFinite(plan.lengthM) && Math.abs(plan.lengthM - (plan.approachM || 0) - distanceM) <= Math.max(50, distanceM * 0.01);
     }
     const laps = Number(event.laps) || 0;
     return laps <= 0 || plan.laps == null || Number(plan.laps) === laps;
